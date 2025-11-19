@@ -8,6 +8,7 @@
 #include "Coordinates/LevelCoordinates.h"
 
 #include "Landscape.h"
+#include "LandscapeSplineSegment.h"
 #include "Components/SplineComponent.h" 
 
 #pragma warning(disable: 4668)
@@ -101,6 +102,11 @@ public:
 	)
 	int LandscapeSplineMaxPoints = 1024;
 
+	UPROPERTY(AdvancedDisplay, EditAnywhere, BlueprintReadWrite, Category = "GDALImporter",
+			meta = (EditCondition = "bUseLandscapeSplines", EditConditionHides, DisplayPriority = "1004")
+		)
+	bool bCreateNewSplineAtLimit = true;
+
 	
 	UPROPERTY(AdvancedDisplay, EditAnywhere, BlueprintReadWrite, Category = "GDALImporter",
 		meta = (EditCondition = "bUseLandscapeSplines", EditConditionHides, DisplayPriority = "1004")
@@ -114,6 +120,11 @@ public:
 		meta = (EditCondition = "bUseLandscapeSplines", EditConditionHides, DisplayPriority = "1004")
 	)
 	float DefaultControlPointSideFalloff = 200.f;
+	
+	UPROPERTY(AdvancedDisplay, EditAnywhere, Category = "GDALImporter",
+		meta = (EditCondition = "bUseLandscapeSplines", EditConditionHides, DisplayPriority = "1004")
+	)
+	FLandscapeSplineMeshEntry DefaultSplineMeshParams;
 	
 	UPROPERTY(AdvancedDisplay, EditAnywhere, BlueprintReadWrite, Category = "GDALImporter",
 		meta = (EditCondition = "!bUseLandscapeSplines", EditConditionHides, DisplayPriority = "1005")

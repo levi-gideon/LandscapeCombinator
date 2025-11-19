@@ -169,6 +169,56 @@ bool ASplineImporter::OnGenerate(FName SpawnedActorsPathOverride, bool bIsUserIn
 	TArray<FPointList> PointLists = GDALInterface::GetPointLists(Dataset);
 	GDALClose(Dataset);
 
+ TArray<FPointList> SplitPointLists;
+    
+ // Split each FPointList into chunks so that no list exceeds LandscapeSplineMaxPoints
+ // Ensure consecutive chunks overlap by one point so endpoints line up without gaps.
+ if (bCreateNewSplineAtLimit && LandscapeSplineMaxPoints > 1)
+ {
+     SplitPointLists.Reserve(PointLists.Num());
+
+     for (const FPointList& PointList : PointLists)
+     {
+         const int32 NumPts = PointList.Points.Num();
+
+         // If already within limit, keep as-is
+         if (NumPts <= LandscapeSplineMaxPoints)
+         {
+             SplitPointLists.Add(PointList);
+             continue;
+         }
+
+         // Otherwise split into overlapping chunks (step = MaxPoints - 1)
+         const int32 ChunkSize = LandscapeSplineMaxPoints;
+         const int32 Step = ChunkSize - 1; // overlap last point of previous chunk
+         for (int32 Start = 0; Start < NumPts; Start += Step)
+         {
+             const int32 Remaining = NumPts - Start;
+             const int32 Count = FMath::Min(ChunkSize, Remaining);
+
+             FPointList NewList;
+             NewList.Fields = PointList.Fields; // preserve attributes
+             NewList.Points.Reserve(Count);
+
+             for (int32 i = 0; i < Count; ++i)
+             {
+                 NewList.Points.Add(PointList.Points[Start + i]);
+             }
+
+             SplitPointLists.Add(MoveTemp(NewList));
+
+             // If we've exactly ended on the last point, we're done
+             if (Start + Count >= NumPts)
+             {
+                 break;
+             }
+         }
+     }
+
+     // Replace original list with the split version
+     PointLists = MoveTemp(SplitPointLists);
+ }
+	
 	if (bIsUserInitiated && PointLists.IsEmpty())
 	{
 		LCReporter::ShowError(
@@ -535,6 +585,9 @@ bool ASplineImporter::GenerateLandscapeSplines(
 	// This avoids a Map Check error: "Meshes in LEVEL out of date compared to landscape spline in LEVEL. Rebuild landscape splines"
 	// TODO: create one spline actor per landscape streaming proxy?
 	TArray<ALandscapeStreamingProxy*> LandscapeStreamingProxies = LandscapeUtils::GetLandscapeStreamingProxies(Landscape);
+	
+	for (auto& PointList : PointLists)
+	{
 	ILandscapeSplineInterface* SplineOwner = nullptr;
 	if (LandscapeStreamingProxies.IsEmpty())
 	{
@@ -584,54 +637,47 @@ bool ASplineImporter::GenerateLandscapeSplines(
 
 	TMap<FVector2D, ULandscapeSplineControlPoint*> Points;
 
-	const int NumLists = PointLists.Num();
-
-	for (auto& PointList : PointLists)
-	{
 		AddLandscapeSplinesPoints(CollisionQueryParams, OGRTransform, GlobalCoordinates, LandscapeSplinesComponent, PointList, Points);
-	}
 
-	UE_LOG(LogSplineImporter, Log, TEXT("Found %d control points"), Points.Num());
-	if (bIsUserInitiated && Points.Num() == 0)
-	{
-		LCReporter::ShowError(
-			FText::Format(
-				LOCTEXT(
-					"NoLandscapeSplinesPoints",
-					"Could not generate spline points on landscape, please make sure your level is saved and check your landscape collision settings. "
-					"You may also investigate warnings/errors in the Output Log, especially about missed collisions."
-				),
-				FText::FromString(LandscapeLabel)
-			)
-		);
-		return false;
-	}
+		UE_LOG(LogSplineImporter, Log, TEXT("Found %d control points"), Points.Num());
+		if (bIsUserInitiated && Points.Num() == 0)
+		{
+			LCReporter::ShowError(
+				FText::Format(
+					LOCTEXT(
+						"NoLandscapeSplinesPoints",
+						"Could not generate spline points on landscape, please make sure your level is saved and check your landscape collision settings. "
+						"You may also investigate warnings/errors in the Output Log, especially about missed collisions."
+					),
+					FText::FromString(LandscapeLabel)
+				)
+			);
+			continue;
+		}
 
-	for (auto& PointList : PointLists)
-	{
 		AddLandscapeSplines(LandscapeSplinesComponent, PointList, Points);
+
+		UE_LOG(LogSplineImporter, Log, TEXT("Added %d segments"), LandscapeSplinesComponent->GetSegments().Num());
+		if (bIsUserInitiated && LandscapeSplinesComponent->GetSegments().Num() == 0)
+		{
+			LCReporter::ShowError(
+				FText::Format(
+					LOCTEXT(
+						"NoLandscapeSplinesSegments",
+						"Something went wrong when generating spline segments on landscape."
+					),
+					FText::FromString(LandscapeLabel)
+				)
+			);
+			return false;
+		}
+
+		LandscapeSplinesComponent->RebuildAllSplines();
+		LandscapeSplinesComponent->MarkRenderStateDirty();
+		Landscape->RequestSplineLayerUpdate();
+
+		LandscapeSplinesComponent->PostEditChange();
 	}
-
-	UE_LOG(LogSplineImporter, Log, TEXT("Added %d segments"), LandscapeSplinesComponent->GetSegments().Num());
-	if (bIsUserInitiated && LandscapeSplinesComponent->GetSegments().Num() == 0)
-	{
-		LCReporter::ShowError(
-			FText::Format(
-				LOCTEXT(
-					"NoLandscapeSplinesSegments",
-					"Something went wrong when generating spline segments on landscape."
-				),
-				FText::FromString(LandscapeLabel)
-			)
-		);
-		return false;
-	}
-
-	LandscapeSplinesComponent->RebuildAllSplines();
-	LandscapeSplinesComponent->MarkRenderStateDirty();
-	Landscape->RequestSplineLayerUpdate();
-
-	LandscapeSplinesComponent->PostEditChange();
 	return true;
 }
 
@@ -751,6 +797,10 @@ void ASplineImporter::AddLandscapeSplines(
 		NewSegment->LayerName = DefaultControlPointLayerName;
 		NewSegment->Connections[0].ControlPoint = ControlPoint1;
 		NewSegment->Connections[1].ControlPoint = ControlPoint2;
+		if (DefaultSplineMeshParams.Mesh != nullptr)
+		{
+			NewSegment->SplineMeshes.Add(DefaultSplineMeshParams);
+		}
 
 		float TangentLen = (ControlPoint2->Location - ControlPoint1->Location).Size() / LandscapeSplinesStraightness;
 
