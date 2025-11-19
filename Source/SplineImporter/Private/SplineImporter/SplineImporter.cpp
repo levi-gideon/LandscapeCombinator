@@ -649,6 +649,12 @@ void ASplineImporter::AddLandscapeSplinesPoints(
 	if (!IsValid(World)) return;
 	FTransform WorldToComponent = LandscapeSplinesComponent->GetComponentToWorld().Inverse();
 
+	// Enforce a minimum distance between points and a hard point count to help generate long splines with less detail
+	int32 PointsAdded = 0;
+	bool bHasLastAccepted = false;
+	FVector2D LastAcceptedXY = FVector2D::ZeroVector;
+	TArray<OGRPoint> FilteredPoints;
+
 	for (OGRPoint& Point : PointList.Points)
 	{
 		double Longitude = Point.getX();
@@ -661,20 +667,52 @@ void ASplineImporter::AddLandscapeSplinesPoints(
 		double z = 0;
 		if (LandscapeUtils::GetZ(World, CollisionQueryParams, x, y, z, bDebugLineTraces))
 		{
+			// Check maximum number of points cap (<= 0 means unlimited)
+			if (LandscapeSplineMaxPoints > 0 && PointsAdded >= LandscapeSplineMaxPoints)
+			{
+				UE_LOG(LogSplineImporter, Warning, TEXT("Maximum number of points reached for spline generation: Max=%d,Total=%d"), LandscapeSplineMaxPoints, PointList.Points.Num());
+				break;
+			}
+
+			// Enforce minimum 2D distance between consecutive accepted points
+			const FVector2D CurrentXY(x, y);
+			if (bHasLastAccepted)
+			{
+				const double Dist = FVector2D::Distance(CurrentXY, LastAcceptedXY);
+				if (Dist < LandscapeSplineMinDistance)
+				{
+					UE_LOG(LogSplineImporter, Verbose, TEXT("Skipping point due to minimum distance constraint: Dist=%f, MinDist=%f"), Dist, LandscapeSplineMinDistance);
+					// Skip this point, too close to the last accepted one
+					continue;
+				}
+			}
+
 			FVector Location = FVector(x, y, z) + SplinePointsOffset;
+
 			FVector LocalLocation = LandscapeSplinesComponent->GetComponentToWorld().InverseTransformPosition(Location);
-			ULandscapeSplineControlPoint* ControlPoint = NewObject<ULandscapeSplineControlPoint>(LandscapeSplinesComponent, NAME_None, RF_Transactional);
+			ULandscapeSplineControlPoint* ControlPoint = NewObject<ULandscapeSplineControlPoint>(
+				LandscapeSplinesComponent, NAME_None, RF_Transactional);
 			ControlPoint->Location = LocalLocation;
 			LandscapeSplinesComponent->GetControlPoints().Add(ControlPoint);
-			ControlPoint->LayerName = "Road";
-			ControlPoint->Width = 300; // half-width in cm
-			ControlPoint->SideFalloff = 200;
-			ControlPoints.Add({ Longitude, Latitude }, ControlPoint);
+			ControlPoint->LayerName = DefaultControlPointLayerName;
+			ControlPoint->Width = DefaultControlPointWidth;
+			ControlPoint->SideFalloff = DefaultControlPointSideFalloff;
+			ControlPoints.Add({Longitude, Latitude}, ControlPoint);
+
+			LastAcceptedXY = CurrentXY;
+			bHasLastAccepted = true;
+			PointsAdded++;
+			FilteredPoints.Add(Point); // Keep only accepted points for subsequent segment creation
 		}
 		else
 		{
 			UE_LOG(LogSplineImporter, Warning, TEXT("No collision for point %f, %f"), x, y);
 		}
+	}
+	
+	if (FilteredPoints.Num() > 0 && FilteredPoints.Num() < PointList.Points.Num())
+	{
+		PointList.Points = MoveTemp(FilteredPoints);
 	}
 }
 
@@ -690,8 +728,8 @@ void ASplineImporter::AddLandscapeSplines(
 		OGRPoint Point1 = PointList.Points[i];
 		OGRPoint Point2 = PointList.Points[i + 1];
 
-		FVector2D OGRLocation1 = { Point1.getX(), Point1.getY() };
-		FVector2D OGRLocation2 = { Point2.getX(), Point2.getY() };
+		FVector2D OGRLocation1 = {Point1.getX(), Point1.getY()};
+		FVector2D OGRLocation2 = {Point2.getX(), Point2.getY()};
 
 		// this may happen when GetZ returned false in `AddPoints`
 		if (!Points.Contains(OGRLocation1) || !Points.Contains(OGRLocation2))
@@ -710,7 +748,7 @@ void ASplineImporter::AddLandscapeSplines(
 		NewSegment = NewObject<ULandscapeSplineSegment>(LandscapeSplinesComponent, NAME_None, RF_Transactional);
 		LandscapeSplinesComponent->GetSegments().Add(NewSegment);
 
-		NewSegment->LayerName = "Road";
+		NewSegment->LayerName = DefaultControlPointLayerName;
 		NewSegment->Connections[0].ControlPoint = ControlPoint1;
 		NewSegment->Connections[1].ControlPoint = ControlPoint2;
 
@@ -736,9 +774,9 @@ void ASplineImporter::AddLandscapeSplines(
 	}
 }
 
-AActor *ASplineImporter::Duplicate(FName FromName, FName ToName)
+AActor* ASplineImporter::Duplicate(FName FromName, FName ToName)
 {
-	if (ASplineImporter *NewSplineImporter =
+	if (ASplineImporter* NewSplineImporter =
 		Cast<ASplineImporter>(GEditor->GetEditorSubsystem<UEditorActorSubsystem>()->DuplicateActor(this)))
 	{
 		NewSplineImporter->ActorsOrLandscapesToPlaceSplinesSelection.ActorTag =
@@ -754,7 +792,8 @@ AActor *ASplineImporter::Duplicate(FName FromName, FName ToName)
 				ToName
 			);
 		NewSplineImporter->SplinesTag = ULCBlueprintLibrary::ReplaceName(SplinesTag, FromName, ToName);
-		NewSplineImporter->SplineComponentsTag = ULCBlueprintLibrary::ReplaceName(SplineComponentsTag, FromName, ToName);
+		NewSplineImporter->SplineComponentsTag =
+			ULCBlueprintLibrary::ReplaceName(SplineComponentsTag, FromName, ToName);
 		return NewSplineImporter;
 	}
 	else

@@ -85,10 +85,35 @@ public:
 
 	/* Increasing this value (before generating splines) makes your landscape splines less curvy. This does not apply to regular splines. */
 	UPROPERTY(AdvancedDisplay, EditAnywhere, BlueprintReadWrite, Category = "GDALImporter",
-		meta = (EditCondition = "bUseLandscapeSplines", EditConditionHides, DisplayPriority = "1004")
+		meta = (EditCondition = "bUseLandscapeSplines", EditConditionHides, DisplayPriority = "1003")
 	)
 	double LandscapeSplinesStraightness = 1;
 
+	/* Minimum distance between landscape spline points. This does not apply to regular splines. */
+	UPROPERTY(AdvancedDisplay, EditAnywhere, BlueprintReadWrite, Category = "GDALImporter",
+		meta = (EditCondition = "bUseLandscapeSplines", EditConditionHides, DisplayPriority = "1004")
+	)
+	double LandscapeSplineMinDistance = 1.f;
+	
+	/* Minimum distance between landscape spline points. This does not apply to regular splines. */
+	UPROPERTY(AdvancedDisplay, EditAnywhere, BlueprintReadWrite, Category = "GDALImporter",
+		meta = (EditCondition = "bUseLandscapeSplines", EditConditionHides, DisplayPriority = "1004")
+	)
+	int LandscapeSplineMaxPoints = 1024;
+
+	
+	UPROPERTY(AdvancedDisplay, EditAnywhere, BlueprintReadWrite, Category = "GDALImporter",
+		meta = (EditCondition = "bUseLandscapeSplines", EditConditionHides, DisplayPriority = "1004")
+	)
+	FName DefaultControlPointLayerName = "Road";
+	UPROPERTY(AdvancedDisplay, EditAnywhere, BlueprintReadWrite, Category = "GDALImporter",
+		meta = (EditCondition = "bUseLandscapeSplines", EditConditionHides, DisplayPriority = "1004")
+	)
+	float DefaultControlPointWidth = 300.f;
+	UPROPERTY(AdvancedDisplay, EditAnywhere, BlueprintReadWrite, Category = "GDALImporter",
+		meta = (EditCondition = "bUseLandscapeSplines", EditConditionHides, DisplayPriority = "1004")
+	)
+	float DefaultControlPointSideFalloff = 200.f;
 	
 	UPROPERTY(AdvancedDisplay, EditAnywhere, BlueprintReadWrite, Category = "GDALImporter",
 		meta = (EditCondition = "!bUseLandscapeSplines", EditConditionHides, DisplayPriority = "1005")
